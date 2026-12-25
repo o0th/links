@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -68,6 +69,11 @@ func main() {
 
 		response, err := httpClient.Do(request)
 		if err != nil {
+			/** drop the url from the error, it contains the api key */
+			var urlErr *url.Error
+			if errors.As(err, &urlErr) {
+				err = urlErr.Err
+			}
 			logger.Error("failed to call youtube api", zap.Error(err))
 			return c.SendStatus(fiber.StatusBadGateway)
 		}
@@ -102,6 +108,49 @@ func main() {
 
 		c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
 		return c.Status(fiber.StatusOK).Send(result.Items[0])
+	})
+
+	/** GET /instagram */
+	app.Get("/instagram", func(c *fiber.Ctx) error {
+		query := url.Values{}
+		query.Set("fields", "id,username,name,biography,website,profile_picture_url,followers_count,follows_count,media_count")
+		query.Set("access_token", os.Getenv("INSTAGRAM_TOKEN"))
+
+		request, err := http.NewRequestWithContext(c.UserContext(), http.MethodGet,
+			"https://graph.facebook.com/v26.0/"+url.PathEscape(os.Getenv("INSTAGRAM_ID"))+"?"+query.Encode(), nil)
+		if err != nil {
+			logger.Error("failed to create http request", zap.Error(err))
+			return c.SendStatus(fiber.StatusInternalServerError)
+		}
+		request.Header.Set("Accept", "application/json")
+
+		response, err := httpClient.Do(request)
+		if err != nil {
+			/** drop the url from the error, it contains the access token */
+			var urlErr *url.Error
+			if errors.As(err, &urlErr) {
+				err = urlErr.Err
+			}
+			logger.Error("failed to call instagram api", zap.Error(err))
+			return c.SendStatus(fiber.StatusBadGateway)
+		}
+		defer response.Body.Close()
+
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			logger.Error("failed to read instagram api response", zap.Error(err))
+			return c.SendStatus(fiber.StatusBadGateway)
+		}
+
+		if response.StatusCode != http.StatusOK {
+			logger.Error("instagram api returned an error",
+				zap.Int("status", response.StatusCode),
+				zap.ByteString("body", body))
+			return c.SendStatus(fiber.StatusBadGateway)
+		}
+
+		c.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		return c.Status(fiber.StatusOK).Send(body)
 	})
 
 	port := "3000"
